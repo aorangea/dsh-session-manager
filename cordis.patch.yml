@@ -1,0 +1,3 @@
+- insert:
+    - id: session-manager
+      name: 'dsh-session-manager'
