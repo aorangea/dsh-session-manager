@@ -1,23 +1,21 @@
 /**
  * Host half of dsh-session-manager.
  *
- * Owns session export/import bundles, deletion (including live agents and
+ * Owns DeepSeek-format session export, deletion (including live agents and
  * subagents), and workspace-delete cascade cleanup. The browser half adds the
  * context-menu entries, the running-sessions filter, and attention blinking.
  */
 import {
   deleteSessions,
-  exportSession,
-  importBundle,
   installWorkspaceCascadeGuard,
 } from './lib/bundle.js'
+import { exportDeepSeekSession } from './lib/deepseek-export.js'
 
 export const inject = ['connection', 'sessionPersistence', 'workspaceRegistry', 'attachments', 'agents']
 
 const BASE = '/api/session-manager'
 const MAX_EXPORT_BODY = 64 * 1024
 const MAX_DELETE_BODY = 256 * 1024
-const MAX_IMPORT_BYTES = 512 * 1024 * 1024
 
 function json(status, value) {
   return new Response(JSON.stringify(value), {
@@ -78,7 +76,7 @@ async function handleExport(ctx, request) {
     error.status = 400
     throw error
   }
-  const { buffer, filename } = await exportSession(ctx, sessionId, {
+  const { buffer, filename } = await exportDeepSeekSession(ctx, sessionId, {
     title: body.title,
     workspaceTitle: body.workspaceTitle,
   })
@@ -92,30 +90,6 @@ async function handleExport(ctx, request) {
       'X-Content-Type-Options': 'nosniff',
     },
   })
-}
-
-async function handleImport(ctx, request) {
-  const url = new URL(request.url, 'http://localhost')
-  const workspaceId = (url.searchParams.get('workspaceId') || request.headers.get('x-dsh-workspace-id') || '').trim()
-  if (!workspaceId) {
-    const error = new Error('缺少目标工作区 workspaceId')
-    error.status = 400
-    throw error
-  }
-  const declared = Number(request.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > MAX_IMPORT_BYTES) {
-    const error = new Error('导入包过大（上限 512MB）')
-    error.status = 413
-    throw error
-  }
-  const buffer = Buffer.from(await request.arrayBuffer())
-  if (buffer.length > MAX_IMPORT_BYTES) {
-    const error = new Error('导入包过大（上限 512MB）')
-    error.status = 413
-    throw error
-  }
-  const result = await importBundle(ctx, workspaceId, buffer)
-  return json(200, result)
 }
 
 async function handleDelete(ctx, request) {
@@ -148,7 +122,7 @@ export function apply(ctx) {
         path: `${BASE}/ping`,
         methods: ['GET'],
         requestBody: 'buffered',
-        fetch: () => json(200, { ok: true, plugin: 'dsh-session-manager', version: '1.0.0' }),
+        fetch: () => json(200, { ok: true, plugin: 'dsh-session-manager', version: '1.1.0', exportFormat: 'deepseek-chat-export-v3' }),
       },
     },
     {
@@ -159,17 +133,6 @@ export function apply(ctx) {
         requestBody: 'buffered',
         fetch: async request => {
           try { return await handleExport(ctx, request) } catch (error) { return failure(error) }
-        },
-      },
-    },
-    {
-      name: 'import',
-      route: {
-        path: `${BASE}/import`,
-        methods: ['POST'],
-        requestBody: 'buffered',
-        fetch: async request => {
-          try { return await handleImport(ctx, request) } catch (error) { return failure(error) }
         },
       },
     },

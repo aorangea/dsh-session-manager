@@ -2,8 +2,7 @@
  * Browser half of dsh-session-manager.
  *
  * Adds:
- *  - 导出 / 删除会话 to the sidebar session context menu
- *  - 导入会话 to the workspace context menu and 设置 → 会话管理
+ *  - 导出（DeepSeek 导出格式）/ 删除会话 to the sidebar session context menu
  *  - an extra one-click "只看运行中会话 / 显示全部会话" toggle beside the
  *    original workspace header actions (the built-in view options and add
  *    workspace buttons stay in place)
@@ -11,17 +10,13 @@
  *      pending approval/question -> red fast blink
  *      completed / failed run   -> amber slow blink
  *
- * The module is intentionally dependency-free besides React being provided by
- * the DSH module loader (we do not even need React: the UI is plain DOM injected
- * into the already-rendered sidebar).
+ * The module is dependency-free: the UI is plain DOM injected into the
+ * already-rendered sidebar.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-session-manager',
   factory(require) {
     const module = { exports: {} }
-    const React = require('react')
-    const h = React.createElement
-
     const API_BASE = '/api/session-manager'
     const STYLE_ID = 'dsh-session-manager-style'
     const BTN_FILTER_ID = 'dsh-sm-filter-btn'
@@ -489,7 +484,7 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
           if (m) {
             try { filename = decodeURIComponent(m[1].trim()) } catch { filename = '' }
           }
-          if (!filename) filename = `${safeStem(title)}-${stampForFile()}.dsh-session.zip`
+          if (!filename) filename = `deepseek_data-${safeStem(title)}-${stampForFile()}.zip`
           const url = URL.createObjectURL(blob)
           const a = document.createElement('a')
           a.href = url
@@ -503,7 +498,7 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
             try { URL.revokeObjectURL(url) } catch {}
           }, 30000)
           progress.close()
-          showToast(`已导出「${title}」：${filename}（${formatBytes(blob.size)}）\n可在另一台机器的 DSH 工作区右键 → 导入会话`, 'success', { duration: 5200 })
+          showToast(`已导出「${title}」：${filename}（${formatBytes(blob.size)}）\n可在另一台机器的 DSH「设置 → 通用 → 数据管理 → 导入 DeepSeek 会话」中导入`, 'success', { duration: 5200 })
         } catch (error) {
           progress.close()
           showToast(`导出失败：${error && error.message ? error.message : String(error)}`, 'error')
@@ -580,119 +575,6 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
         setTimeout(() => { try { cancel.focus() } catch {} }, 0)
       }
 
-      // ---------------------------------------------------------------- import
-      async function importIntoWorkspace(workspaceId, file) {
-        if (!workspaceId) {
-          showToast('导入失败：缺少目标工作区', 'error')
-          return
-        }
-        if (!file) return
-        const progress = showToast(`正在导入「${file.name}」（${formatBytes(file.size)}）…`, 'info', { duration: 0 })
-        try {
-          const data = await file.arrayBuffer()
-          const result = await apiJson(`/import?workspaceId=${encodeURIComponent(workspaceId)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: data,
-          })
-          progress.close()
-          if (!result || result.ok === false) {
-            throw new Error(result && result.error ? result.error : '导入失败')
-          }
-          const imported = Array.isArray(result.imported) ? result.imported : []
-          const topLevel = Array.isArray(result.topLevel) ? result.topLevel : []
-          const total = imported.length
-          const top = topLevel.length || total
-          const subs = Math.max(0, total - top)
-          let wsLabel = ''
-          const ws = workspaceItems().find(item => item.workspaceId === workspaceId)
-          if (ws) wsLabel = workspaceLabel(ws)
-          const suffix = wsLabel ? `到「${wsLabel}」` : ''
-          showToast(
-            subs > 0
-              ? `已导入 ${top} 个会话（连同 ${subs} 个子会话）${suffix}`
-              : `已导入 ${top} 个会话${suffix}`,
-            'success',
-            { duration: 5000 },
-          )
-          try { await ctx.sessions.refresh?.() } catch {}
-          scheduleApply()
-        } catch (error) {
-          progress.close()
-          showToast(`导入失败：${error && error.message ? error.message : String(error)}`, 'error', { duration: 8000 })
-        }
-      }
-
-      function pickImportFile(workspaceId) {
-        try {
-          document.querySelectorAll('input[data-dsh-sm-import-input]').forEach(el => {
-            try { el.remove() } catch {}
-          })
-          const input = document.createElement('input')
-          input.type = 'file'
-          input.accept = '.zip,.dsh-session.zip,application/zip'
-          input.setAttribute('data-dsh-sm-import-input', '')
-          input.style.position = 'fixed'
-          input.style.left = '-9999px'
-          input.style.top = '-9999px'
-          input.addEventListener('change', () => {
-            const file = input.files && input.files[0]
-            try { input.remove() } catch {}
-            if (file) importIntoWorkspace(workspaceId, file)
-          })
-          document.body.appendChild(input)
-          input.click()
-        } catch (error) {
-          showToast(`无法打开文件选择器：${error && error.message ? error.message : String(error)}`, 'error')
-        }
-      }
-
-      function chooseWorkspaceThenImport(fixedWorkspaceId) {
-        if (fixedWorkspaceId) {
-          pickImportFile(fixedWorkspaceId)
-          return
-        }
-        const items = workspaceItems()
-        if (items.length === 0) {
-          showToast('没有可用工作区，请先添加工作区后再导入会话', 'error')
-          return
-        }
-        if (items.length === 1) {
-          pickImportFile(items[0].workspaceId)
-          return
-        }
-        const modal = openModal('导入会话到工作区')
-        addParagraph(modal.box, '选择要把会话包导入到哪个工作区：')
-        const list = document.createElement('div')
-        list.className = 'dsh-sm-ws-list'
-        for (const item of items) {
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.className = 'dsh-sm-ws-item'
-          const strong = document.createElement('strong')
-          strong.textContent = workspaceLabel(item)
-          const span = document.createElement('span')
-          span.textContent = String(item.path || '')
-          btn.appendChild(strong)
-          btn.appendChild(span)
-          btn.addEventListener('click', () => {
-            modal.close()
-            pickImportFile(item.workspaceId)
-          })
-          list.appendChild(btn)
-        }
-        modal.box.appendChild(list)
-        const actions = document.createElement('div')
-        actions.className = 'dsh-sm-modal-actions'
-        const cancel = document.createElement('button')
-        cancel.type = 'button'
-        cancel.className = 'dsh-sm-btn'
-        cancel.textContent = '取消'
-        cancel.addEventListener('click', () => modal.close())
-        actions.appendChild(cancel)
-        modal.box.appendChild(actions)
-      }
-
       // ---------------------------------------------------------------- context menus
       try {
         if (ctx.contextMenus && typeof ctx.contextMenus.register === 'function') {
@@ -718,99 +600,9 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
               run: () => confirmAndDeleteSession(target),
             }],
           }))
-          unregisters.push(ctx.contextMenus.register({
-            id: 'session-manager.import',
-            target: 'workspace',
-            order: 350,
-            resolve: target => [{
-              id: 'session-manager.import.action',
-              label: '导入会话…',
-              separatorBefore: true,
-              run: () => chooseWorkspaceThenImport(target && target.workspaceId),
-            }],
-          }))
         }
       } catch (error) {
         console.warn('[dsh-session-manager] register context menus failed', error)
-      }
-
-      // ---------------------------------------------------------------- settings section
-      // Import lives in Settings (not in the workspace header) so the header
-      // can keep its original actions and only gains the running-only toggle.
-      function SessionManagerSettingsSection() {
-        const muted = { margin: 0, fontSize: 13, lineHeight: 1.65, color: 'var(--dsw-alias-label-secondary, #6b7280)' }
-        return h(
-          'section',
-          {
-            'data-dsh-session-manager-settings': 'true',
-            style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 720 },
-          },
-          h(
-            'header',
-            null,
-            h('h2', { style: { margin: 0, fontSize: 20, fontWeight: 600 } }, '会话管理'),
-            h('p', { style: { ...muted, marginTop: 6 } }, '导出会话包，或把其他机器导出的会话包恢复到这里的工作区。'),
-          ),
-          h(
-            'div',
-            {
-              style: {
-                border: '1px solid var(--dsw-alias-border-primary, rgba(127,127,127,.22))',
-                borderRadius: 12,
-                padding: '16px 18px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10,
-                alignItems: 'flex-start',
-              },
-            },
-            h('strong', { style: { fontSize: 14 } }, '导入会话'),
-            h(
-              'p',
-              { style: muted },
-              '选择本插件导出的 .dsh-session.zip 会话包，再选择要归属的工作区；会话、子会话和附件会一并恢复。也可以在侧边栏工作区的右键菜单里选择「导入会话…」。',
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                'data-dsh-session-manager-import': 'true',
-                style: {
-                  appearance: 'none',
-                  border: '1px solid #2563eb',
-                  background: '#2563eb',
-                  color: '#fff',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  padding: '8px 14px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                },
-                onClick: () => chooseWorkspaceThenImport(),
-              },
-              '导入会话…',
-            ),
-          ),
-        )
-      }
-
-      if (ctx.slots && typeof ctx.slots.inject === 'function') {
-        try {
-          const disposeSettings = ctx.slots.inject('settings.section', () =>
-            ctx.slots.register(
-              {
-                name: 'settings.section',
-                id: 'session-manager',
-                order: 130,
-                label: '会话管理',
-              },
-              SessionManagerSettingsSection,
-            ),
-          )
-          if (typeof disposeSettings === 'function') unregisters.push(disposeSettings)
-        } catch (error) {
-          console.warn('[dsh-session-manager] register settings section failed', error)
-        }
       }
 
       // ---------------------------------------------------------------- header buttons
@@ -1201,7 +993,7 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
     }
 
     module.exports.apply = apply
-    module.exports.inject = ['sessions', 'workspaces', 'contextMenus', 'uiSession', 'uiSession.sessionStatus', 'slots']
+    module.exports.inject = ['sessions', 'workspaces', 'contextMenus', 'uiSession', 'uiSession.sessionStatus']
     return module.exports
   },
 })
