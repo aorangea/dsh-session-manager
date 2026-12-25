@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-manager",
-  "version": "1.1.0",
-  "description": "DSH 会话管理：删除会话、导出 DeepSeek 格式会话（供 DSH 内置导入）、一键只看运行中会话、删除工作区级联清理、需要用户处理时标题闪烁提醒。",
+  "version": "1.2.0",
+  "description": "DSH 会话管理：删除会话、导出 DeepSeek 格式会话（供 DSH 内置导入）、一键只看运行中会话、删除工作区级联清理。",
   "type": "module",
   "license": "MIT",
   "exports": {

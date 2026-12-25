@@ -3,7 +3,7 @@
  *
  * Owns DeepSeek-format session export, deletion (including live agents and
  * subagents), and workspace-delete cascade cleanup. The browser half adds the
- * context-menu entries, the running-sessions filter, and attention blinking.
+ * context-menu entries and the running-sessions filter.
  */
 import {
   deleteSessions,

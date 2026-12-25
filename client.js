@@ -6,9 +6,6 @@
  *  - an extra one-click "只看运行中会话 / 显示全部会话" toggle beside the
  *    original workspace header actions (the built-in view options and add
  *    workspace buttons stay in place)
- *  - attention blinking on session and workspace titles:
- *      pending approval/question -> red fast blink
- *      completed / failed run   -> amber slow blink
  *
  * The module is dependency-free: the UI is plain DOM injected into the
  * already-rendered sidebar.
@@ -26,38 +23,6 @@ window.__ModuleLoader__.load({
     const FILTER_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4h11.6M2.2 8h7.2M2.2 12h4.4"/><circle cx="12.3" cy="11.2" r="2.1" fill="currentColor" stroke="none"/></svg>'
 
     const STYLE_TEXT = `
-@keyframes dshSmBlinkPending {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .22; }
-}
-@keyframes dshSmBlinkCompletion {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .32; }
-}
-[data-row-key^="session:"][data-dsh-sm-attention="pending"] > [class*="title"],
-[data-row-key^="session:"][data-dsh-sm-attention="pending"] [class*="title"] {
-  animation: dshSmBlinkPending 1.05s ease-in-out infinite !important;
-  color: #e5484d !important;
-  font-weight: 650 !important;
-}
-[data-row-key^="session:"][data-dsh-sm-attention="completion"] > [class*="title"],
-[data-row-key^="session:"][data-dsh-sm-attention="completion"] [class*="title"] {
-  animation: dshSmBlinkCompletion 1.75s ease-in-out infinite !important;
-  color: #d97706 !important;
-  font-weight: 650 !important;
-}
-[data-row-key^="workspace:"][data-dsh-sm-attention="pending"] [class*="projectText"] [class*="title"],
-[data-row-key^="workspace:"][data-dsh-sm-attention="pending"] > [class*="title"] {
-  animation: dshSmBlinkPending 1.05s ease-in-out infinite !important;
-  color: #e5484d !important;
-  font-weight: 650 !important;
-}
-[data-row-key^="workspace:"][data-dsh-sm-attention="completion"] [class*="projectText"] [class*="title"],
-[data-row-key^="workspace:"][data-dsh-sm-attention="completion"] > [class*="title"] {
-  animation: dshSmBlinkCompletion 1.75s ease-in-out infinite !important;
-  color: #d97706 !important;
-  font-weight: 650 !important;
-}
 html[${FILTER_ATTR}="running"] [data-row-key^="session:"]:not([data-dsh-sm-running="true"]),
 html[${FILTER_ATTR}="running"] [data-row-key^="workspace:"][data-dsh-sm-workspace-empty="true"] {
   display: none !important;
@@ -656,39 +621,25 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
         } catch {}
       }
 
-      // ---------------------------------------------------------------- filter / attention
+      // ---------------------------------------------------------------- filter
       function computeState() {
         const sessionsSnap = readSnapshot(ctx.sessions && ctx.sessions.list)
         const byId = sessionsSnap && sessionsSnap.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {}
         const wsSnap = workspaceSnapshot()
         const items = Array.isArray(wsSnap.items) ? wsSnap.items : []
-        const archived = new Set(Array.isArray(wsSnap.archivedSessionIds) ? wsSnap.archivedSessionIds : [])
         const statusMap = toEntries(readSnapshot(ctx.uiSession && ctx.uiSession.sessionStatus))
-        const statusById = new Map()
         const runningIds = new Set()
         for (const pair of statusMap) {
           if (!Array.isArray(pair) || pair.length < 2) continue
           const id = pair[0]
           const st = pair[1]
           if (typeof id !== 'string' || !id || !st || typeof st !== 'object') continue
-          statusById.set(id, st)
           if (st.running === true) runningIds.add(id)
         }
         for (const key of Object.keys(byId)) {
           if (byId[key] && byId[key].running === true) runningIds.add(key)
         }
-        const attention = new Map()
-        for (const [id, st] of statusById) {
-          const summary = byId[id]
-          if (summary && summary.origin === 'subagent') continue
-          if (archived.has(id)) continue
-          if (st.pendingInteraction !== undefined && st.pendingInteraction !== null) {
-            attention.set(id, 'pending')
-          } else if (st.completionUnread === true || st.completionFailed === true) {
-            attention.set(id, 'completion')
-          }
-        }
-        return { byId, statusById, runningIds, attention, items, archived }
+        return { byId, runningIds, items }
       }
 
       function setFlag(el, name, value) {
@@ -804,7 +755,6 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
             const id = key.slice('session:'.length)
             if (!id) continue
             setFlag(row, 'data-dsh-sm-running', state.runningIds.has(id) ? 'true' : null)
-            setFlag(row, 'data-dsh-sm-attention', state.attention.get(id) || null)
           }
         } catch {}
         const nowRunningWorkspaces = new Set()
@@ -830,23 +780,6 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
             if (hasRunning) nowRunningWorkspaces.add(wsId)
             setFlag(row, 'data-dsh-sm-workspace-running', hasRunning ? 'true' : null)
             setFlag(row, 'data-dsh-sm-workspace-empty', hasRunning ? null : 'true')
-            let level = null
-            for (const id of ids) {
-              const a = state.attention.get(id)
-              if (a === 'pending') { level = 'pending'; break }
-              if (a === 'completion') level = 'completion'
-            }
-            if (!level && item.path) {
-              const targetPath = normPath(item.path)
-              for (const [id, a] of state.attention) {
-                const summary = state.byId[id]
-                if (summary && summary.cwd && normPath(summary.cwd) === targetPath) {
-                  level = a
-                  break
-                }
-              }
-            }
-            setFlag(row, 'data-dsh-sm-attention', level)
           }
         } catch {}
         if (filterRunning) {
@@ -970,10 +903,9 @@ html[${FILTER_ATTR}="running"] button[data-row-key^="overflow:"] {
           document.querySelectorAll('.dsh-sm-modal-overlay').forEach(el => el.remove())
           document.querySelectorAll('input[data-dsh-sm-import-input]').forEach(el => el.remove())
           document.querySelectorAll(`#${BTN_FILTER_ID}, #dsh-sm-import-btn`).forEach(el => el.remove())
-          document.querySelectorAll('[data-dsh-sm-running], [data-dsh-sm-attention], [data-dsh-sm-workspace-running], [data-dsh-sm-workspace-empty]')
+          document.querySelectorAll('[data-dsh-sm-running], [data-dsh-sm-workspace-running], [data-dsh-sm-workspace-empty]')
             .forEach(el => {
               el.removeAttribute('data-dsh-sm-running')
-              el.removeAttribute('data-dsh-sm-attention')
               el.removeAttribute('data-dsh-sm-workspace-running')
               el.removeAttribute('data-dsh-sm-workspace-empty')
             })
