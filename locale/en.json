@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session manager",
+    "description": "Deletes sessions, exports them in DeepSeek's portable import format, filters the sidebar to running sessions, and cleans up a workspace's sessions when the workspace is removed."
+  }
+}
